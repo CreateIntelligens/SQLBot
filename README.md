@@ -28,8 +28,8 @@ SQLBot 是一款基于大模型和 RAG 的智能问数系统。SQLBot 的优势�
 docker run -d \
   --name sqlbot \
   --restart unless-stopped \
-  -p 8000:8000 \
-  -p 8001:8001 \
+  -p 8040:8040 \
+  -p 8041:8041 \
   -v ./data/sqlbot/excel:/opt/sqlbot/data/excel \
   -v ./data/sqlbot/images:/opt/sqlbot/images \
   -v ./data/sqlbot/logs:/opt/sqlbot/app/logs \
@@ -44,7 +44,7 @@ docker run -d \
 
 ### 访问方式
 
-- 在浏览器中打开: http://<你的服务器IP>:8000/
+- 在浏览器中打开: http://<你的服务器IP>:8040/
 - 用户名: admin
 - 密码: SQLBot@123456
 

@@ -6,24 +6,24 @@ services:
     networks:
       - sqlbot-network
     ports:
-      - 8000:8000
-      - 8001:8001
+      - 8040:8000
+      - 8041:8041
     environment:
       # Database configuration
       POSTGRES_SERVER: localhost
       POSTGRES_PORT: 5432
       POSTGRES_DB: sqlbot
       POSTGRES_USER: root
-      POSTGRES_PASSWORD: Password123@pg
+      POSTGRES_PASSWORD: 1234
       # Project basic settings
       PROJECT_NAME: "SQLBot"
       DEFAULT_PWD: "SQLBot@123456"
       # MCP settings
-      SERVER_IMAGE_HOST: http://YOUR_SERVE_IP:MCP_PORT/images/
+      SERVER_IMAGE_HOST: http://10.9.0.35:8041/images/
       # Auth & Security
       SECRET_KEY: y5txe1mRmS_JpOrUzFzHEu-kIQn3lf7ll0AOv9DQh0s
       # CORS settings
-      BACKEND_CORS_ORIGINS: "http://localhost,http://localhost:5173,https://localhost,https://localhost:5173"
+      BACKEND_CORS_ORIGINS: "http://10.9.0.35:8040,http://localhost:8040,http://127.0.0.1:8040,http://10.9.0.35:5173,http://localhost:5173,https://10.9.0.35:8040,https://localhost:8040"
       # Logging
       LOG_LEVEL: "INFO"
       SQL_DEBUG: False

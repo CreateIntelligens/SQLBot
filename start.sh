@@ -7,7 +7,7 @@ wait-for-it 127.0.0.1:5432 --timeout=120 --strict -- echo -e "\033[1;32mPostgreS
 
 nohup node $SSR_PATH/app.js &
 
-nohup uvicorn main:mcp_app --host 0.0.0.0 --port 8001 &
+nohup uvicorn main:mcp_app --host 0.0.0.0 --port 8041 &
 
 cd $APP_PATH
-uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers
+uvicorn main:app --host 0.0.0.0 --port 8040 --workers 1 --proxy-headers

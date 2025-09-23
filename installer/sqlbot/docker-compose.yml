@@ -7,8 +7,8 @@ services:
     networks:
       - sqlbot-network
     ports:
-      - ${SQLBOT_WEB_PORT}:8000
-      - ${SQLBOT_MCP_PORT}:8001
+      - ${SQLBOT_WEB_PORT}:8040
+      - ${SQLBOT_MCP_PORT}:8041
     env_file:
       - conf/sqlbot.conf
     volumes:
