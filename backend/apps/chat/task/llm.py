@@ -28,7 +28,8 @@ from apps.chat.curd.chat import save_question, save_sql_answer, save_sql, \
     get_old_questions, save_analysis_predict_record, rename_chat, get_chart_config, \
     get_chat_chart_data, list_generate_sql_logs, list_generate_chart_logs, start_log, end_log, \
     get_last_execute_sql_error
-from apps.chat.models.chat_model import ChatQuestion, ChatRecord, Chat, RenameChat, ChatLog, OperationEnum
+from apps.chat.models.chat_model import ChatQuestion, ChatRecord, Chat, RenameChat, ChatLog, OperationEnum, \
+    ChatFinishStep
 from apps.data_training.curd.data_training import get_training_template
 from apps.datasource.crud.datasource import get_table_schema
 from apps.datasource.crud.permission import get_row_permission_filters, is_normal_user
@@ -113,7 +114,8 @@ class LLMService:
                 if not ds:
                     raise SingleMessageError("No available datasource configuration found")
                 chat_question.engine = (ds.type_name if ds.type != 'excel' else 'PostgreSQL') + get_version(ds)
-                chat_question.db_schema = get_table_schema(session=self.session, current_user=current_user, ds=ds)
+                chat_question.db_schema = get_table_schema(session=self.session, current_user=current_user, ds=ds,
+                                                           question=chat_question.question)
 
         self.generate_sql_logs = list_generate_sql_logs(session=self.session, chart_id=chat_id)
         self.generate_chart_logs = list_generate_chart_logs(session=self.session, chart_id=chat_id)
@@ -345,7 +347,8 @@ class LLMService:
         if self.ds and not self.chat_question.db_schema:
             self.chat_question.db_schema = self.out_ds_instance.get_db_schema(
                 self.ds.id) if self.out_ds_instance else get_table_schema(session=self.session,
-                                                                          current_user=self.current_user, ds=self.ds)
+                                                                          current_user=self.current_user, ds=self.ds,
+                                                                          question=self.chat_question.question)
 
         guess_msg: List[Union[BaseMessage, dict[str, Any]]] = []
         guess_msg.append(SystemMessage(content=self.chat_question.guess_sys_question()))
@@ -426,7 +429,8 @@ class LLMService:
         full_text = ''
         if not ignore_auto_select:
             if settings.EMBEDDING_ENABLED:
-                ds = get_ds_embedding(self.session, self.current_user, _ds_list, self.chat_question.question)
+                ds = get_ds_embedding(self.session, self.current_user, _ds_list, self.out_ds_instance,
+                                      self.chat_question.question, self.current_assistant)
                 yield {'content': '{"id":' + str(ds.get('id')) + '}'}
             else:
                 _ds_list_dict = []
@@ -504,7 +508,8 @@ class LLMService:
                     self.chat_question.engine = (_ds.type_name if _ds.type != 'excel' else 'PostgreSQL') + get_version(
                         self.ds)
                     self.chat_question.db_schema = get_table_schema(session=self.session,
-                                                                    current_user=self.current_user, ds=self.ds)
+                                                                    current_user=self.current_user, ds=self.ds,
+                                                                    question=self.chat_question.question)
                     _engine_type = self.chat_question.engine
                     _chat.engine_type = _ds.type_name
                 # save chat
@@ -933,14 +938,20 @@ class LLMService:
                 break
             yield chunk
 
-    def run_task_async(self, in_chat: bool = True):
-        self.future = executor.submit(self.run_task_cache, in_chat)
+    def run_task_async(self, in_chat: bool = True, stream: bool = True,
+                       finish_step: ChatFinishStep = ChatFinishStep.GENERATE_CHART):
+        if in_chat:
+            stream = True
+        self.future = executor.submit(self.run_task_cache, in_chat, stream, finish_step)
 
-    def run_task_cache(self, in_chat: bool = True):
-        for chunk in self.run_task(in_chat):
+    def run_task_cache(self, in_chat: bool = True, stream: bool = True,
+                       finish_step: ChatFinishStep = ChatFinishStep.GENERATE_CHART):
+        for chunk in self.run_task(in_chat, stream, finish_step):
             self.chunk_list.append(chunk)
 
-    def run_task(self, in_chat: bool = True):
+    def run_task(self, in_chat: bool = True, stream: bool = True,
+                 finish_step: ChatFinishStep = ChatFinishStep.GENERATE_CHART):
+        json_result: Dict[str, Any] = {'success': True}
         try:
             if self.ds:
                 oid = self.ds.oid if isinstance(self.ds, CoreDatasource) else 1
@@ -955,6 +966,8 @@ class LLMService:
             # return id
             if in_chat:
                 yield 'data:' + orjson.dumps({'type': 'id', 'id': self.get_record().id}).decode() + '\n\n'
+            if not stream:
+                json_result['record_id'] = self.get_record().id
 
             # return title
             if self.change_title:
@@ -964,8 +977,10 @@ class LLMService:
                                                                  brief=self.chat_question.question.strip()[:20]))
                     if in_chat:
                         yield 'data:' + orjson.dumps({'type': 'brief', 'brief': brief}).decode() + '\n\n'
+                    if not stream:
+                        json_result['title'] = brief
 
-            # select datasource if datasource is none
+                # select datasource if datasource is none
             if not self.ds:
                 ds_res = self.select_datasource()
 
@@ -983,7 +998,8 @@ class LLMService:
                 self.chat_question.db_schema = self.out_ds_instance.get_db_schema(
                     self.ds.id) if self.out_ds_instance else get_table_schema(session=self.session,
                                                                               current_user=self.current_user,
-                                                                              ds=self.ds)
+                                                                              ds=self.ds,
+                                                                              question=self.chat_question.question)
             else:
                 self.validate_history_ds()
 
@@ -1003,7 +1019,6 @@ class LLMService:
                          'type': 'sql-result'}).decode() + '\n\n'
             if in_chat:
                 yield 'data:' + orjson.dumps({'type': 'info', 'msg': 'sql generated'}).decode() + '\n\n'
-
             # filter sql
             SQLBotLogUtil.info(full_sql_text)
 
@@ -1039,11 +1054,16 @@ class LLMService:
                 sql = self.check_save_sql(res=full_sql_text)
 
             SQLBotLogUtil.info(sql)
+
+            if not stream:
+                json_result['sql'] = sql
+
             format_sql = sqlparse.format(sql, reindent=True)
             if in_chat:
                 yield 'data:' + orjson.dumps({'content': format_sql, 'type': 'sql'}).decode() + '\n\n'
             else:
-                yield f'```sql\n{format_sql}\n```\n\n'
+                if stream:
+                    yield f'```sql\n{format_sql}\n```\n\n'
 
             # execute sql
             real_execute_sql = sql
@@ -1054,10 +1074,46 @@ class LLMService:
                                                                           subsql)
                 real_execute_sql = assistant_dynamic_sql
 
+            if finish_step.value <= ChatFinishStep.GENERATE_SQL.value:
+                if in_chat:
+                    yield 'data:' + orjson.dumps({'type': 'finish'}).decode() + '\n\n'
+                if not stream:
+                    yield json_result
+                return
+
             result = self.execute_sql(sql=real_execute_sql)
             self.save_sql_data(data_obj=result)
             if in_chat:
                 yield 'data:' + orjson.dumps({'content': 'execute-success', 'type': 'sql-data'}).decode() + '\n\n'
+            if not stream:
+                json_result['data'] = result.get('data')
+
+            if finish_step.value <= ChatFinishStep.QUERY_DATA.value:
+                if stream:
+                    if in_chat:
+                        yield 'data:' + orjson.dumps({'type': 'finish'}).decode() + '\n\n'
+                    else:
+                        data = []
+                        _fields_list = []
+                        _fields_skip = False
+                        for _data in result.get('data'):
+                            _row = []
+                            for field in result.get('fields'):
+                                _row.append(_data.get(field))
+                                if not _fields_skip:
+                                    _fields_list.append(field)
+                            data.append(_row)
+                            _fields_skip = True
+
+                        if not data or not _fields_list:
+                            yield 'The SQL execution result is empty.\n\n'
+                        else:
+                            df = pd.DataFrame(np.array(data), columns=_fields_list)
+                            markdown_table = df.to_markdown(index=False)
+                            yield markdown_table + '\n\n'
+                else:
+                    yield json_result
+                return
 
             # generate chart
             chart_res = self.generate_chart(chart_type)
@@ -1075,39 +1131,47 @@ class LLMService:
             SQLBotLogUtil.info(full_chart_text)
             chart = self.check_save_chart(res=full_chart_text)
             SQLBotLogUtil.info(chart)
+
+            if not stream:
+                json_result['chart'] = chart
+
             if in_chat:
                 yield 'data:' + orjson.dumps(
                     {'content': orjson.dumps(chart).decode(), 'type': 'chart'}).decode() + '\n\n'
             else:
-                data = []
-                _fields = {}
-                if chart.get('columns'):
-                    for _column in chart.get('columns'):
-                        if _column:
-                            _fields[_column.get('value')] = _column.get('name')
-                if chart.get('axis'):
-                    if chart.get('axis').get('x'):
-                        _fields[chart.get('axis').get('x').get('value')] = chart.get('axis').get('x').get('name')
-                    if chart.get('axis').get('y'):
-                        _fields[chart.get('axis').get('y').get('value')] = chart.get('axis').get('y').get('name')
-                    if chart.get('axis').get('series'):
-                        _fields[chart.get('axis').get('series').get('value')] = chart.get('axis').get('series').get(
-                            'name')
-                _fields_list = []
-                _fields_skip = False
-                for _data in result.get('data'):
-                    _row = []
-                    for field in result.get('fields'):
-                        _row.append(_data.get(field))
-                        if not _fields_skip:
-                            _fields_list.append(field if not _fields.get(field) else _fields.get(field))
-                    data.append(_row)
-                    _fields_skip = True
-                df = pd.DataFrame(np.array(data), columns=_fields_list)
-                markdown_table = df.to_markdown(index=False)
-                yield markdown_table + '\n\n'
+                if stream:
+                    data = []
+                    _fields = {}
+                    if chart.get('columns'):
+                        for _column in chart.get('columns'):
+                            if _column:
+                                _fields[_column.get('value')] = _column.get('name')
+                    if chart.get('axis'):
+                        if chart.get('axis').get('x'):
+                            _fields[chart.get('axis').get('x').get('value')] = chart.get('axis').get('x').get('name')
+                        if chart.get('axis').get('y'):
+                            _fields[chart.get('axis').get('y').get('value')] = chart.get('axis').get('y').get('name')
+                        if chart.get('axis').get('series'):
+                            _fields[chart.get('axis').get('series').get('value')] = chart.get('axis').get('series').get(
+                                'name')
+                    _fields_list = []
+                    _fields_skip = False
+                    for _data in result.get('data'):
+                        _row = []
+                        for field in result.get('fields'):
+                            _row.append(_data.get(field))
+                            if not _fields_skip:
+                                _fields_list.append(field if not _fields.get(field) else _fields.get(field))
+                        data.append(_row)
+                        _fields_skip = True
 
-            record = self.finish()
+                    if not data or not _fields_list:
+                        yield 'The SQL execution result is empty.\n\n'
+                    else:
+                        df = pd.DataFrame(np.array(data), columns=_fields_list)
+                        markdown_table = df.to_markdown(index=False)
+                        yield markdown_table + '\n\n'
+
             if in_chat:
                 yield 'data:' + orjson.dumps({'type': 'finish'}).decode() + '\n\n'
             else:
@@ -1116,7 +1180,14 @@ class LLMService:
                     yield '### generated chart picture\n\n'
                     image_url = request_picture(self.record.chat_id, self.record.id, chart, result)
                     SQLBotLogUtil.info(image_url)
-                    yield f'![{chart["type"]}]({image_url})'
+                    if stream:
+                        yield f'![{chart["type"]}]({image_url})'
+                    else:
+                        json_result['image_url'] = image_url
+
+            if not stream:
+                yield json_result
+
         except Exception as e:
             traceback.print_exc()
             error_msg: str
@@ -1134,7 +1205,14 @@ class LLMService:
             if in_chat:
                 yield 'data:' + orjson.dumps({'content': error_msg, 'type': 'error'}).decode() + '\n\n'
             else:
-                yield f'> &#x274c; **ERROR**\n\n> \n\n> {error_msg}。'
+                if stream:
+                    yield f'> &#x274c; **ERROR**\n\n> \n\n> {error_msg}。'
+                else:
+                    json_result['success'] = False
+                    json_result['message'] = error_msg
+                    yield json_result
+        finally:
+            self.finish()
 
     def run_recommend_questions_task_async(self):
         self.future = executor.submit(self.run_recommend_questions_task_cache)

@@ -17,6 +17,7 @@
       v-model:current-chat="currentChat"
       v-model:loading="loading"
       :in-popover="!chatListSideBarShow"
+      :appName="customName"
       @go-empty="goEmpty"
       @on-chat-created="onChatCreated"
       @on-click-history="onClickHistory"
@@ -36,6 +37,7 @@
         v-model:current-chat="currentChat"
         v-model:loading="loading"
         :in-popover="!chatListSideBarShow"
+        :appName="customName"
         @go-empty="goEmpty"
         @on-chat-created="onChatCreated"
         @on-click-history="onClickHistory"
@@ -70,6 +72,7 @@
           v-model:current-chat="currentChat"
           v-model:loading="loading"
           :in-popover="!chatListSideBarShow"
+          :appName="customName"
           @go-empty="goEmpty"
           @on-chat-created="onChatCreated"
           @on-click-history="onClickHistory"
@@ -94,6 +97,7 @@
           v-model:current-chat-id="currentChatId"
           v-model:current-chat="currentChat"
           v-model:loading="loading"
+          :appName="customName"
           :in-popover="false"
           @go-empty="goEmpty"
           @on-chat-created="onChatCreated"
@@ -195,6 +199,7 @@
                   :first-chat="message.first_chat"
                   @click-question="quickAsk"
                   @stop="onChatStop"
+                  @loadingOver="loadingOver"
                 />
                 <UserChat v-if="message.role === 'user'" :message="message" />
                 <template v-if="message.role === 'assistant' && !message.first_chat">
@@ -286,6 +291,7 @@
                         :first-chat="message.first_chat"
                         :disabled="isTyping"
                         @click-question="quickAsk"
+                        @loadingOver="loadingOver"
                         @stop="onChatStop"
                       />
                     </template>
@@ -422,6 +428,7 @@ const props = defineProps<{
   welcomeDesc?: string
   logoAssistant?: string
   welcome?: string
+  appName?: string
   pageEmbedded?: boolean
 }>()
 const floatPopoverRef = ref()
@@ -435,7 +442,10 @@ const defaultFloatPopoverStyle = ref({
 })
 
 const isCompletePage = computed(() => !assistantStore.getAssistant || assistantStore.getEmbedded)
-
+const customName = computed(() => {
+  if (!isCompletePage.value && props.pageEmbedded) return props.appName
+  return ''
+})
 const { t } = useI18n()
 
 const inputMessage = ref('')
@@ -501,7 +511,7 @@ let scrollTopVal = 0
 let scrolling = false
 const scrollBottom = () => {
   if (scrolling) return
-  if (!isTyping.value) {
+  if (!isTyping.value && !getRecommendQuestionsLoading.value) {
     clearInterval(scrollTime)
   }
   chatListRef.value!.setScrollTop(innerRef.value!.clientHeight)
@@ -671,11 +681,16 @@ function quickAsk(question: string) {
 }
 
 const chartAnswerRef = ref()
-
+const getRecommendQuestionsLoading = ref(false)
 async function onChartAnswerFinish(id: number) {
+  getRecommendQuestionsLoading.value = true
   loading.value = false
   isTyping.value = false
   getRecommendQuestions(id)
+}
+
+const loadingOver = () => {
+  getRecommendQuestionsLoading.value = false
 }
 
 function onChartAnswerError() {
