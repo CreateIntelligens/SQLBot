@@ -22,13 +22,34 @@ SQLBot 是一款基于大模型和 RAG 的智能问数系统。SQLBot 的优势�
 
 ### 安装部署
 
-准备一台 Linux 服务器，安装好 [Docker](https://docs.docker.com/get-docker/)，执行以下一键安装脚本：
+准备一台 Linux 服务器，安装好 [Docker](https://docs.docker.com/get-docker/) 和 [Docker Compose](https://docs.docker.com/compose/install/)。
+
+#### 方式一：使用 Docker Compose（推荐）
+
+1. 克隆项目到本地：
+```bash
+git clone https://github.com/CreateIntelligens/SQLBot.git
+cd SQLBot
+```
+
+2. 修改配置（可选）：
+编辑 `docker-compose.yaml` 文件中的环境变量，特别是：
+- `SERVER_IMAGE_HOST`: 修改为您的服务器IP地址
+- `BACKEND_CORS_ORIGINS`: 修改为您的域名或IP地址
+- 数据库配置：根据需要修改数据库连接参数
+
+3. 启动服务：
+```bash
+docker-compose up -d
+```
+
+#### 方式二：单容器运行
 
 ```bash
 docker run -d \
   --name sqlbot \
   --restart unless-stopped \
-  -p 8040:8040 \
+  -p 8040:8000 \
   -p 8041:8041 \
   -v ./data/sqlbot/excel:/opt/sqlbot/data/excel \
   -v ./data/sqlbot/file:/opt/sqlbot/data/file \
@@ -45,9 +66,34 @@ docker run -d \
 
 ### 访问方式
 
-- 在浏览器中打开: http://<你的服务器IP>:8040/
-- 用户名: admin
-- 密码: SQLBot@123456
+服务启动后，可以通过以下方式访问：
+
+- **Web界面**: http://您的服务器IP:8040/
+- **MCP服务**: http://您的服务器IP:8041/
+- **默认用户名**: admin
+- **默认密码**: SQLBot@123456
+
+**注意事项**：
+- 确保服务器防火墙已开放 8040 和 8041 端口
+- 如果需要修改端口或其他配置，请编辑 `docker-compose.yaml` 文件
+- 首次启动可能需要几分钟时间来初始化数据库和下载依赖
+
+### 配置说明
+
+`docker-compose.yaml` 文件中的重要配置项：
+
+| 环境变量 | 说明 | 默认值 |
+|---------|------|--------|
+| `POSTGRES_SERVER` | 数据库服务器地址 | localhost |
+| `POSTGRES_PORT` | 数据库端口 | 5432 |
+| `POSTGRES_DB` | 数据库名称 | sqlbot |
+| `POSTGRES_USER` | 数据库用户名 | root |
+| `POSTGRES_PASSWORD` | 数据库密码 | 1234 |
+| `DEFAULT_PWD` | 默认管理员密码 | SQLBot@123456 |
+| `SERVER_IMAGE_HOST` | 图片服务地址 | 需要修改为您的IP |
+| `BACKEND_CORS_ORIGINS` | 允许的跨域来源 | 需要修改为您的域名 |
+
+**重要**：请根据您的实际部署环境修改 `SERVER_IMAGE_HOST` 和 `BACKEND_CORS_ORIGINS` 中的IP地址。
 
 ### 联系我们
 
